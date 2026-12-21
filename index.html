@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Barkod → Excel</title>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--acc:#22c55e;--red:#ef4444;--blue:#3b82f6}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--txt);min-height:100vh}
+  header{padding:14px 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+  h1{font-size:18px;margin:0}
+  .count{background:var(--card);padding:4px 10px;border-radius:999px;font-size:13px;color:var(--mut)}
+  main{padding:12px 16px 120px;max-width:640px;margin:0 auto}
+  #reader{width:100%;border-radius:14px;overflow:hidden;background:#000;min-height:60px}
+  #reader video{border-radius:14px}
+  .flash{animation:fl .5s}
+  @keyframes fl{0%{box-shadow:0 0 0 4px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
+  .row{display:flex;gap:8px;margin-top:10px}
+  button{border:0;border-radius:12px;padding:13px 14px;font-size:15px;font-weight:600;color:#fff;background:var(--card);flex:1;cursor:pointer}
+  button.pri{background:var(--acc);color:#052e16}
+  button.blue{background:var(--blue)}
+  button.red{background:transparent;border:1px solid var(--red);color:var(--red)}
+  input[type=text]{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:15px}
+  .last{margin-top:10px;padding:10px 12px;background:var(--card);border-radius:12px;font-size:14px;color:var(--mut);min-height:42px;word-break:break-all}
+  .last b{color:var(--acc)}
+  label.opt{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mut)}
+  table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--mut);font-weight:600;font-size:12px;position:sticky;top:0;background:var(--bg)}
+  td.code{word-break:break-all;font-family:ui-monospace,monospace}
+  td.n{color:var(--mut);width:34px}
+  td.x{width:32px;text-align:right}
+  td.x button{padding:4px 8px;background:transparent;color:var(--red);font-size:18px}
+  .empty{text-align:center;color:var(--mut);padding:30px 0}
+  footer{position:fixed;left:0;right:0;bottom:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%);}
+  footer .row{max-width:640px;margin:0 auto}
+  .toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#111827;border:1px solid var(--line);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+  .toast.on{opacity:1}
+  .err{color:#fca5a5;font-size:13px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>📦 Barkod → Excel</h1>
+  <span class="count" id="count">0 kayıt</span>
+</header>
+<main>
+  <div id="reader"></div>
+  <div id="camErr" class="err"></div>
+  <div class="row">
+    <button id="camBtn" class="pri">📷 Kamerayı Başlat</button>
+  </div>
+  <div class="last" id="last">Kamerayı başlatıp barkodu çerçeveye tutun.</div>
+  <label class="opt"><input type="checkbox" id="allowDup"> Aynı barkodu tekrar eklemeye izin ver</label>
+  <div class="row">
+    <input type="text" id="manual" placeholder="Elle barkod gir…" inputmode="text">
+    <button id="addBtn" style="flex:0 0 auto">Ekle</button>
+  </div>
+
+  <table id="tbl">
+    <thead><tr><th>#</th><th>Barkod</th><th>Tür</th><th>Tarih / Saat</th><th></th></tr></thead>
+    <tbody id="body"></tbody>
+  </table>
+  <div class="empty" id="empty">Henüz okutma yok.</div>
+</main>
+<footer>
+  <div class="row">
+    <button id="clearBtn" class="red" style="flex:0 0 auto">Temizle</button>
+    <button id="shareBtn" class="blue">📤 Excel Olarak Paylaş</button>
+  </div>
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+const KEY = "barkod_excel_rows_v1";
+let rows = [];
+try { rows = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch(e) { rows = []; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(rows)); } catch(e) {} };
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2,"0");
+const fmtDate = d => `${pad(d.getDate())}.${pad(d.getMonth()+1)}.${d.getFullYear()}`;
+const fmtTime = d => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"),1600); }
+
+function render(){
+  const b = $("body");
+  b.innerHTML = "";
+  // newest on top for display; Excel keeps scan order (row by row)
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="n">${i+1}</td><td class="code"></td><td>${r.format}</td><td>${r.date}<br>${r.time}</td><td class="x"><button title="Sil">×</button></td>`;
+    tr.querySelector(".code").textContent = r.code;
+    tr.querySelector("button").onclick = () => { rows.splice(i,1); save(); render(); };
+    b.appendChild(tr);
+  }
+  $("empty").style.display = rows.length ? "none" : "block";
+  $("tbl").style.display = rows.length ? "table" : "none";
+  $("count").textContent = rows.length + " kayıt";
+}
+
+let audioCtx;
+function beep(){
+  try {
+    audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 1800; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    o.start(); o.stop(audioCtx.currentTime + 0.09);
+  } catch(e) {}
+  try { navigator.vibrate && navigator.vibrate(60); } catch(e) {}
+}
+
+let lastCode = "", lastAt = 0;
+function addCode(code, format){
+  code = (code || "").trim();
+  if (!code) return;
+  const now = Date.now();
+  // same code held in front of camera: ignore repeated reads for 2.5 s
+  if (code === lastCode && now - lastAt < 2500) return;
+  lastCode = code; lastAt = now;
+  if (!$("allowDup").checked && rows.some(r => r.code === code)) {
+    $("last").innerHTML = `⚠️ Zaten listede: <b></b>`; $("last").querySelector("b").textContent = code;
+    try { navigator.vibrate && navigator.vibrate([40,60,40]); } catch(e) {}
+    return;
+  }
+  const d = new Date();
+  rows.push({ code, format: format || "Elle", date: fmtDate(d), time: fmtTime(d) });
+  save(); render(); beep();
+  $("last").innerHTML = `✅ Eklendi (satır ${rows.length}): <b></b>`;
+  $("last").querySelector("b").textContent = code;
+  const rd = $("reader"); rd.classList.remove("flash"); void rd.offsetWidth; rd.classList.add("flash");
+}
+
+// --- camera ---
+let scanner = null, running = false;
+async function startCam(){
+  $("camErr").textContent = "";
+  try {
+    scanner = scanner || new Html5Qrcode("reader", { verbose:false });
+    await scanner.start(
+      { facingMode: "environment" },
+      { fps: 12, qrbox: (w,h) => { const s = Math.min(w, h); return { width: Math.floor(w*0.85), height: Math.floor(s*0.55) }; },
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
+      (text, res) => {
+        let f = "";
+        try { f = res.result.format.formatName; } catch(e) {}
+        addCode(text, f || "Barkod");
+      },
+      () => {}
+    );
+    running = true; $("camBtn").textContent = "⏹ Kamerayı Durdur"; $("camBtn").className = "";
+  } catch (e) {
+    $("camErr").textContent = "Kamera açılamadı: " + (e && e.message ? e.message : e) + " — Tarayıcıya kamera izni verin.";
+  }
+}
+async function stopCam(){
+  try { if (scanner && running) await scanner.stop(); } catch(e) {}
+  running = false; $("camBtn").textContent = "📷 Kamerayı Başlat"; $("camBtn").className = "pri";
+}
+$("camBtn").onclick = () => running ? stopCam() : startCam();
+
+$("addBtn").onclick = () => { addCode($("manual").value, "Elle"); $("manual").value = ""; lastCode=""; };
+$("manual").addEventListener("keydown", e => { if (e.key === "Enter") $("addBtn").click(); });
+
+$("clearBtn").onclick = () => {
+  if (!rows.length) return;
+  if (confirm(rows.length + " kayıt silinsin mi?")) { rows = []; save(); render(); lastCode=""; }
+};
+
+// --- Excel ---
+function buildXlsx(){
+  const data = [["Sıra", "Barkod", "Tür", "Tarih", "Saat"]];
+  rows.forEach((r,i) => data.push([i+1, r.code, r.format, r.date, r.time]));
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  // barcode column as text so leading zeros / long numbers are kept
+  for (let i = 1; i <= rows.length; i++) { const c = ws[XLSX.utils.encode_cell({r:i,c:1})]; if (c) { c.t = "s"; c.z = "@"; } }
+  ws["!cols"] = [{wch:6},{wch:28},{wch:14},{wch:12},{wch:10}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Okutmalar");
+  return XLSX.write(wb, { bookType:"xlsx", type:"array" });
+}
+$("shareBtn").onclick = async () => {
+  if (!rows.length) { toast("Önce barkod okutun"); return; }
+  const d = new Date();
+  const name = `Barkodlar_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`;
+  const blob = new Blob([buildXlsx()], { type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const file = new File([blob], name, { type: blob.type });
+  try {
+    if (navigator.canShare && navigator.canShare({ files:[file] })) {
+      await navigator.share({ files:[file], title: name, text: rows.length + " barkod" });
+      return;
+    }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  // inside Claude: save through the platform
+  try {
+    const dl = window.claude && window.claude.use ? await window.claude.use("downloads") : null;
+    if (dl) {
+      try { await dl.save({ filename: name, data: blob }); toast("Excel dosyası kaydedildi"); }
+      catch (e) {
+        const c = e && e.code;
+        if (c === "declined") return;
+        if (c === "host_unavailable") toast("Bu uygulama dosya kaydedemiyor — sayfayı Chrome'da açın");
+        else toast("Kaydedilemedi: " + (e && e.message || c));
+      }
+      return;
+    }
+  } catch (e) {}
+  // fallback (normal browser): download
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("Excel dosyası indirildi");
+};
+
+render();
+</script>
+</body>
+</html>
