@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Barkod">
 <title>Barkod → Excel</title>
-<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--acc:#22c55e;--red:#ef4444;--blue:#3b82f6}
@@ -19,8 +18,12 @@
   h1{font-size:18px;margin:0}
   .count{background:var(--card);padding:4px 10px;border-radius:999px;font-size:13px;color:var(--mut)}
   main{padding:12px 16px 120px;max-width:640px;margin:0 auto}
-  #reader{width:100%;border-radius:14px;overflow:hidden;background:#000;min-height:60px}
-  #reader video{border-radius:14px}
+  #reader{position:relative;width:100%;border-radius:14px;overflow:hidden;background:#000;min-height:60px;display:none}
+  #reader.on{display:block}
+  #reader video{display:block;width:100%;height:auto;max-height:46vh;object-fit:cover}
+  #reader .guide{position:absolute;left:8%;right:8%;top:28%;bottom:28%;border:2px solid rgba(34,197,94,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.25);pointer-events:none}
+  #reader .guide::after{content:"";position:absolute;left:4%;right:4%;top:50%;height:2px;background:rgba(239,68,68,.85)}
+  #torchBtn{display:none;flex:0 0 auto}
   .flash{animation:fl .5s}
   @keyframes fl{0%{box-shadow:0 0 0 4px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
   .row{display:flex;gap:8px;margin-top:10px}
@@ -53,10 +56,11 @@
   <span class="count" id="count">0 kayıt</span>
 </header>
 <main>
-  <div id="reader"></div>
+  <div id="reader"><video id="video" playsinline muted autoplay></video><div class="guide"></div></div>
   <div id="camErr" class="err"></div>
   <div class="row">
     <button id="camBtn" class="pri">📷 Kamerayı Başlat</button>
+    <button id="torchBtn">🔦</button>
   </div>
   <div class="last" id="last">Kamerayı başlatıp barkodu çerçeveye tutun.</div>
   <label class="opt"><input type="checkbox" id="allowDup"> Aynı barkodu tekrar eklemeye izin ver</label>
@@ -110,15 +114,32 @@ function render(){
 }
 
 let audioCtx;
-function beep(){
+function unlockAudio(){
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch(e) {}  // iOS: play even in silent mode
   try {
     audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
-    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-    o.frequency.value = 1800; o.connect(g); g.connect(audioCtx.destination);
-    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
-    o.start(); o.stop(audioCtx.currentTime + 0.09);
+    if (audioCtx.state !== "running") audioCtx.resume();
+    const b = audioCtx.createBuffer(1, 1, 22050), src = audioCtx.createBufferSource();
+    src.buffer = b; src.connect(audioCtx.destination); src.start(0);
   } catch(e) {}
-  try { navigator.vibrate && navigator.vibrate(60); } catch(e) {}
+}
+function beep(){
+  try {
+    if (!audioCtx) unlockAudio();
+    const t = audioCtx.currentTime;
+    const comp = audioCtx.createDynamicsCompressor();
+    comp.connect(audioCtx.destination);
+    [2700, 2730].forEach(f => {             // two close square waves = loud, scanner-like beep
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "square"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(1.0, t + 0.005);
+      g.gain.setValueAtTime(1.0, t + 0.13);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      o.connect(g); g.connect(comp); o.start(t); o.stop(t + 0.17);
+    });
+  } catch(e) {}
+  try { navigator.vibrate && navigator.vibrate(80); } catch(e) {}
 }
 
 let lastCode = "", lastAt = 0;
@@ -143,33 +164,86 @@ function addCode(code, format){
 }
 
 // --- camera ---
-let scanner = null, running = false;
+const FORMATS = ["qr_code","ean_13","ean_8","upc_a","upc_e","code_128","code_39","code_93","codabar","itf","data_matrix","pdf417","aztec"];
+const FNAME = {qr_code:"QR",ean_13:"EAN-13",ean_8:"EAN-8",upc_a:"UPC-A",upc_e:"UPC-E",code_128:"Code 128",code_39:"Code 39",code_93:"Code 93",codabar:"Codabar",itf:"ITF",data_matrix:"DataMatrix",pdf417:"PDF417",aztec:"Aztec"};
+let detector = null, stream = null, running = false, loopTimer = null, busy = false, torchOn = false;
+
+async function getDetector(){
+  if (detector) return detector;
+  // Android Chrome: built-in detector. iPhone/others: ZXing (WebAssembly).
+  if ("BarcodeDetector" in window) {
+    try {
+      const sup = await window.BarcodeDetector.getSupportedFormats();
+      if (sup.includes("ean_13") && sup.includes("qr_code")) {
+        detector = new window.BarcodeDetector({ formats: FORMATS.filter(f => sup.includes(f)) });
+        return detector;
+      }
+    } catch(e) {}
+  }
+  const mod = await import("https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/es/ponyfill.js/+esm");
+  detector = new mod.BarcodeDetector({ formats: FORMATS });
+  return detector;
+}
+
 async function startCam(){
   $("camErr").textContent = "";
-  // iOS: sound may only be unlocked during a tap
-  try { audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)(); audioCtx.resume && audioCtx.resume(); } catch(e) {}
+  unlockAudio();
+  $("camBtn").textContent = "⏳ Açılıyor…";
   try {
-    scanner = scanner || new Html5Qrcode("reader", { verbose:false });
-    await scanner.start(
-      { facingMode: "environment" },
-      { fps: 12, qrbox: (w,h) => { const s = Math.min(w, h); return { width: Math.floor(w*0.85), height: Math.floor(s*0.55) }; },
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
-      (text, res) => {
-        let f = "";
-        try { f = res.result.format.formatName; } catch(e) {}
-        addCode(text, f || "Barkod");
-      },
-      () => {}
-    );
-    running = true; $("camBtn").textContent = "⏹ Kamerayı Durdur"; $("camBtn").className = "";
+    const detP = getDetector();
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+    });
+    const v = $("video");
+    v.setAttribute("playsinline",""); v.muted = true;
+    v.srcObject = stream;
+    $("reader").classList.add("on");
+    await v.play();
+    const track = stream.getVideoTracks()[0];
+    try {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.focusMode && caps.focusMode.includes("continuous")) await track.applyConstraints({ advanced:[{ focusMode:"continuous" }] });
+      $("torchBtn").style.display = caps.torch ? "block" : "none";
+    } catch(e) {}
+    await detP;
+    running = true;
+    $("camBtn").textContent = "⏹ Kamerayı Durdur"; $("camBtn").className = "";
+    scanLoop();
   } catch (e) {
-    $("camErr").textContent = "Kamera açılamadı: " + (e && e.message ? e.message : e) + " — Tarayıcıya kamera izni verin.";
+    await stopCam();
+    const n = e && e.name;
+    $("camErr").textContent = n === "NotAllowedError"
+      ? "Kamera izni verilmedi. iPhone: Ayarlar › Safari › Kamera › İzin Ver. Android: adres çubuğundaki kilit › İzinler › Kamera."
+      : "Kamera açılamadı: " + (e && e.message ? e.message : e);
   }
 }
-async function stopCam(){
-  try { if (scanner && running) await scanner.stop(); } catch(e) {}
-  running = false; $("camBtn").textContent = "📷 Kamerayı Başlat"; $("camBtn").className = "pri";
+
+async function scanLoop(){
+  if (!running) return;
+  const v = $("video");
+  if (!busy && v.readyState >= 2) {
+    busy = true;
+    try {
+      const codes = await detector.detect(v);
+      if (codes && codes.length) addCode(codes[0].rawValue, FNAME[codes[0].format] || codes[0].format);
+    } catch(e) {}
+    busy = false;
+  }
+  loopTimer = setTimeout(scanLoop, 120);
 }
+
+async function stopCam(){
+  running = false; clearTimeout(loopTimer);
+  try { stream && stream.getTracks().forEach(t => t.stop()); } catch(e) {}
+  stream = null; torchOn = false;
+  $("reader").classList.remove("on"); $("torchBtn").style.display = "none";
+  $("camBtn").textContent = "📷 Kamerayı Başlat"; $("camBtn").className = "pri";
+}
+$("torchBtn").onclick = async () => {
+  try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({ advanced:[{ torch: torchOn }] }); } catch(e) {}
+};
+document.addEventListener("visibilitychange", () => { if (document.hidden && running) stopCam(); });
 $("camBtn").onclick = () => running ? stopCam() : startCam();
 
 $("addBtn").onclick = () => { addCode($("manual").value, "Elle"); $("manual").value = ""; lastCode=""; };
