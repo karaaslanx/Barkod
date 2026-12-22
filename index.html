@@ -60,6 +60,7 @@
   <div id="camErr" class="err"></div>
   <div class="row">
     <button id="camBtn" class="pri">📷 Kamerayı Başlat</button>
+    <button id="switchBtn" style="display:none;flex:0 0 auto">🔄</button>
     <button id="torchBtn">🔦</button>
   </div>
   <div class="last" id="last">Kamerayı başlatıp barkodu çerçeveye tutun.</div>
@@ -185,21 +186,61 @@ async function getDetector(){
   return detector;
 }
 
+let devIndex = -1, videoDevs = [];
+const isFront = l => /front|ön|user|facetime|selfie|face/i.test(l || "");
+const isBack = l => /back|arka|rear|environment|world/i.test(l || "");
+// iPhone: plain "Back Camera" is the main lens and focuses close; avoid ultra wide / telephoto
+const rankBack = l => (/ultra|tele/i.test(l) ? 2 : /dual|triple/i.test(l) ? 1 : 0);
+
+async function listCams(){
+  try { videoDevs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput"); } catch(e) { videoDevs = []; }
+  $("switchBtn").style.display = videoDevs.length > 1 ? "block" : "none";
+}
+async function openById(id){
+  try { return await navigator.mediaDevices.getUserMedia({ audio:false, video:{ deviceId:{ exact:id }, width:{ ideal:1920 }, height:{ ideal:1080 } } }); }
+  catch(e) { return await navigator.mediaDevices.getUserMedia({ audio:false, video:{ deviceId:{ exact:id } } }); }
+}
+async function openBackCamera(){
+  if (devIndex >= 0 && videoDevs[devIndex]) return openById(videoDevs[devIndex].deviceId);
+  let st;
+  try { st = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ exact:"environment" } } }); }
+  catch(e) {
+    if (e && e.name === "NotAllowedError") throw e;
+    st = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:"environment" } });
+  }
+  await listCams();   // labels are readable after permission
+  const tr = st.getVideoTracks()[0], set = tr.getSettings ? tr.getSettings() : {};
+  const backs = videoDevs.filter(d => isBack(d.label) && !isFront(d.label)).sort((a,b) => rankBack(a.label) - rankBack(b.label));
+  let target = backs[0];
+  if (!target && (set.facingMode === "user" || isFront(tr.label))) target = videoDevs.find(d => !isFront(d.label));
+  if (target) {
+    devIndex = videoDevs.indexOf(target);
+    st.getTracks().forEach(t => t.stop()); return openById(target.deviceId);
+  }
+  devIndex = videoDevs.findIndex(d => d.deviceId === set.deviceId);
+  return st;
+}
+$("switchBtn").onclick = async () => {
+  if (!videoDevs.length) return;
+  devIndex = (devIndex + 1) % videoDevs.length;
+  await stopCam(true); startCam();
+};
+
 async function startCam(){
   $("camErr").textContent = "";
   unlockAudio();
   $("camBtn").textContent = "⏳ Açılıyor…";
   try {
     const detP = getDetector();
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-    });
+    stream = await openBackCamera();
     const v = $("video");
     v.setAttribute("playsinline",""); v.muted = true;
     v.srcObject = stream;
     $("reader").classList.add("on");
     await v.play();
+    { const tr0 = stream.getVideoTracks()[0], st0 = tr0.getSettings ? tr0.getSettings() : {};
+      v.style.transform = (st0.facingMode === "user" || isFront(tr0.label)) ? "scaleX(-1)" : ""; }
+    if (!videoDevs.length) await listCams();
     const track = stream.getVideoTracks()[0];
     try {
       const caps = track.getCapabilities ? track.getCapabilities() : {};
@@ -233,11 +274,12 @@ async function scanLoop(){
   loopTimer = setTimeout(scanLoop, 120);
 }
 
-async function stopCam(){
+async function stopCam(keepSwitch){
   running = false; clearTimeout(loopTimer);
   try { stream && stream.getTracks().forEach(t => t.stop()); } catch(e) {}
   stream = null; torchOn = false;
   $("reader").classList.remove("on"); $("torchBtn").style.display = "none";
+  if (!keepSwitch) $("switchBtn").style.display = "none";
   $("camBtn").textContent = "📷 Kamerayı Başlat"; $("camBtn").className = "pri";
 }
 $("torchBtn").onclick = async () => {
