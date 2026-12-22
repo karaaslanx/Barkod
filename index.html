@@ -345,9 +345,7 @@ $("shareBtn").onclick = async () => {
 // --- share as text (WhatsApp, Teams, SMS, e-mail…) ---
 $("textBtn").onclick = async () => {
   if (!rows.length) { toast("Önce barkod okutun"); return; }
-  const d = new Date();
-  const text = `Barkod listesi – ${fmtDate(d)} ${fmtTime(d).slice(0,5)} (${rows.length} adet)\n` +
-               rows.map((r,i) => `${i+1}. ${r.code}`).join("\n");
+  const text = rows.map(r => r.code).join("\n");
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
   } catch (e) { if (e && e.name === "AbortError") return; }
