@@ -31,6 +31,7 @@
   button.pri{background:var(--acc);color:#052e16}
   button.blue{background:var(--blue)}
   button.green2{background:#16a34a}
+  footer button{font-size:14px;padding:13px 8px;line-height:1.2}
   button.red{background:transparent;border:1px solid var(--red);color:var(--red)}
   input[type=text]{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:15px}
   .last{margin-top:10px;padding:10px 12px;background:var(--card);border-radius:12px;font-size:14px;color:var(--mut);min-height:42px;word-break:break-all}
@@ -79,9 +80,9 @@
 </main>
 <footer>
   <div class="row">
-    <button id="clearBtn" class="red" style="flex:0 0 auto">Temizle</button>
-    <button id="textBtn" class="green2">💬 Metin</button>
-    <button id="shareBtn" class="blue">📤 Excel</button>
+    <button id="clearBtn" class="red" style="flex:0 0 auto;padding:13px 12px" title="Listeyi temizle" aria-label="Listeyi temizle">🗑️</button>
+    <button id="textBtn" class="green2">💬 Metin Olarak Paylaş</button>
+    <button id="shareBtn" class="blue">📤 Excel Olarak Paylaş</button>
   </div>
 </footer>
 <div class="toast" id="toast"></div>
