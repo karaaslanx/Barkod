@@ -131,17 +131,14 @@ function beep(){
   try {
     if (!audioCtx) unlockAudio();
     const t = audioCtx.currentTime;
-    const comp = audioCtx.createDynamicsCompressor();
-    comp.connect(audioCtx.destination);
-    [2700, 2730].forEach(f => {             // two close square waves = loud, scanner-like beep
-      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.type = "square"; o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(1.0, t + 0.005);
-      g.gain.setValueAtTime(1.0, t + 0.13);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-      o.connect(g); g.connect(comp); o.start(t); o.stop(t + 0.17);
-    });
+    // soft, pleasant beep: single sine tone, gentle fade in/out, medium volume
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "sine"; o.frequency.value = 1500;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.45, t + 0.012);
+    g.gain.setValueAtTime(0.45, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.17);
   } catch(e) {}
   try { navigator.vibrate && navigator.vibrate(80); } catch(e) {}
 }
