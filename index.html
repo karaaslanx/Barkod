@@ -52,6 +52,7 @@
   footer .row{max-width:640px;margin:0 auto}
   .toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#111827;border:1px solid var(--line);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
   .toast.on{opacity:1}
+  .diag{color:#64748b;font-size:11px;margin-top:6px;min-height:14px}
   .err{color:#fca5a5;font-size:13px;margin-top:8px}
 </style>
 </head>
@@ -63,6 +64,7 @@
 <main>
   <div id="reader"><video id="video" playsinline muted autoplay></video><div class="guide"></div></div>
   <div id="camErr" class="err"></div>
+  <div id="diag" class="diag"></div>
   <div class="row">
     <button id="camBtn" class="pri">📷 Kamerayı Başlat</button>
     <button id="switchBtn" style="display:none;flex:0 0 auto">🔄</button>
@@ -170,6 +172,7 @@ function addCode(code, format){
 // --- camera ---
 const FORMATS = ["qr_code","ean_13","ean_8","upc_a","upc_e","code_128","code_39","code_93","codabar","itf","data_matrix","pdf417","aztec"];
 const FNAME = {qr_code:"QR",ean_13:"EAN-13",ean_8:"EAN-8",upc_a:"UPC-A",upc_e:"UPC-E",code_128:"Code 128",code_39:"Code 39",code_93:"Code 93",codabar:"Codabar",itf:"ITF",data_matrix:"DataMatrix",pdf417:"PDF417",aztec:"Aztec"};
+let engine = "", frames = 0, lastErr = "";
 let detector = null, stream = null, running = false, loopTimer = null, busy = false, torchOn = false;
 
 async function getDetector(){
@@ -180,12 +183,14 @@ async function getDetector(){
       const sup = await window.BarcodeDetector.getSupportedFormats();
       if (sup.includes("ean_13") && sup.includes("qr_code")) {
         detector = new window.BarcodeDetector({ formats: FORMATS.filter(f => sup.includes(f)) });
+        engine = "yerleşik";
         return detector;
       }
     } catch(e) {}
   }
   const mod = await import("https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/es/ponyfill.js/+esm");
   detector = new mod.BarcodeDetector({ formats: FORMATS });
+  engine = "ZXing";
   return detector;
 }
 
@@ -250,7 +255,9 @@ async function startCam(){
       if (caps.focusMode && caps.focusMode.includes("continuous")) await track.applyConstraints({ advanced:[{ focusMode:"continuous" }] });
       $("torchBtn").style.display = caps.torch ? "block" : "none";
     } catch(e) {}
-    await detP;
+    $("diag").textContent = "Okuyucu yükleniyor…";
+    try { await detP; }
+    catch (e) { throw new Error("Okuyucu yüklenemedi (internet bağlantısını kontrol edin): " + (e && e.message || e)); }
     running = true;
     $("camBtn").textContent = "⏹ Kamerayı Durdur"; $("camBtn").className = "";
     scanLoop();
@@ -263,25 +270,44 @@ async function startCam(){
   }
 }
 
+// Grab a frame into a canvas ourselves (works the same on iPhone and Android),
+// alternate between the guide area (sharper for 1D barcodes) and the whole frame.
+const cv = document.createElement("canvas");
+const cx = cv.getContext("2d", { willReadFrequently: true });
+function grab(v, crop){
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) return null;
+  let sx = 0, sy = 0, sw = vw, sh = vh;
+  if (crop) { sx = vw * 0.06; sw = vw * 0.88; sy = vh * 0.22; sh = vh * 0.56; }
+  const scale = Math.min(1, 1280 / sw);
+  cv.width = Math.round(sw * scale); cv.height = Math.round(sh * scale);
+  cx.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  return cx.getImageData(0, 0, cv.width, cv.height);
+}
 async function scanLoop(){
   if (!running) return;
   const v = $("video");
-  if (!busy && v.readyState >= 2) {
+  if (!busy && v.readyState >= 2 && v.videoWidth) {
     busy = true;
     try {
-      const codes = await detector.detect(v);
-      if (codes && codes.length) addCode(codes[0].rawValue, FNAME[codes[0].format] || codes[0].format);
-    } catch(e) {}
+      const img = grab(v, frames % 3 !== 2);
+      frames++;
+      if (img) {
+        const codes = await detector.detect(img);
+        if (codes && codes.length) addCode(codes[0].rawValue, FNAME[codes[0].format] || codes[0].format);
+      }
+    } catch(e) { lastErr = (e && (e.message || e.name)) || String(e); }
     busy = false;
+    if (frames % 10 === 1) $("diag").textContent = `Okuyucu: ${engine} · ${v.videoWidth}×${v.videoHeight} · ${frames} kare${lastErr ? " · hata: " + lastErr : ""}`;
   }
-  loopTimer = setTimeout(scanLoop, 120);
+  loopTimer = setTimeout(scanLoop, 100);
 }
 
 async function stopCam(keepSwitch){
   running = false; clearTimeout(loopTimer);
   try { stream && stream.getTracks().forEach(t => t.stop()); } catch(e) {}
   stream = null; torchOn = false;
-  $("reader").classList.remove("on"); $("torchBtn").style.display = "none";
+  $("reader").classList.remove("on"); $("torchBtn").style.display = "none"; $("diag").textContent = ""; frames = 0; lastErr = "";
   if (!keepSwitch) $("switchBtn").style.display = "none";
   $("camBtn").textContent = "📷 Kamerayı Başlat"; $("camBtn").className = "pri";
 }
