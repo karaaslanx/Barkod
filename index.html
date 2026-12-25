@@ -278,8 +278,9 @@ function grab(v, crop){
   const vw = v.videoWidth, vh = v.videoHeight;
   if (!vw || !vh) return null;
   let sx = 0, sy = 0, sw = vw, sh = vh;
-  if (crop) { sx = vw * 0.06; sw = vw * 0.88; sy = vh * 0.22; sh = vh * 0.56; }
-  const scale = Math.min(1, 1280 / sw);
+  if (crop) { sx = vw * 0.04; sw = vw * 0.92; sy = vh * 0.15; sh = vh * 0.70; }
+  // keep full camera resolution: shrinking blurs thin Code 128 bars
+  const scale = Math.min(1, 2400 / sw);
   cv.width = Math.round(sw * scale); cv.height = Math.round(sh * scale);
   cx.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
   return cx.getImageData(0, 0, cv.width, cv.height);

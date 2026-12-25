@@ -1,5 +1,5 @@
 // Barkod → Excel service worker: app opens from the home screen, also offline.
-const CACHE = "barkod-v2";
+const CACHE = "barkod-v3";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
