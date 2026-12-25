@@ -6,8 +6,8 @@ try{
  const d=new mod.BarcodeDetector({formats:["qr_code","ean_13","ean_8","upc_a","upc_e","code_128","code_39","code_93","codabar","itf","data_matrix","pdf417","aztec"]});
  let v=document.getElementById("f"); await v.decode(); await document.getElementById("g").decode();
  const cv=document.createElement("canvas"), cx=cv.getContext("2d",{willReadFrequently:true});
- function grab(crop){const vw=v.naturalWidth,vh=v.naturalHeight;let sx=0,sy=0,sw=vw,sh=vh;if(crop){sx=vw*0.06;sw=vw*0.88;sy=vh*0.22;sh=vh*0.56;}const sc=Math.min(1,1280/sw);cv.width=Math.round(sw*sc);cv.height=Math.round(sh*sc);cx.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height);return cx.getImageData(0,0,cv.width,cv.height);}
+ function grab(crop,cap=1280){const vw=v.naturalWidth,vh=v.naturalHeight;let sx=0,sy=0,sw=vw,sh=vh;if(crop){sx=vw*0.06;sw=vw*0.88;sy=vh*0.22;sh=vh*0.56;}const sc=Math.min(1,cap/sw);cv.width=Math.round(sw*sc);cv.height=Math.round(sh*sc);cx.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height);return cx.getImageData(0,0,cv.width,cv.height);}
  const t0=performance.now(); const a=await d.detect(grab(true)); const t1=performance.now(); const b=await d.detect(grab(false)); const t2=performance.now();
- v=document.getElementById("g"); const c=await d.detect(grab(true)); out.textContent="SONUC code128:"+JSON.stringify(c.map(x=>[x.format,x.rawValue]))+" | ean crop:"+JSON.stringify(a.map(x=>x.rawValue))+" "+Math.round(t1-t0)+"ms | full:"+JSON.stringify(b.map(x=>x.rawValue))+" "+Math.round(t2-t1)+"ms";
+ v=document.getElementById("g"); const c=await d.detect(grab(true)); const c2=await d.detect(grab(true,4000)); const c3=await d.detect(grab(false,4000)); out.textContent="SONUC code128 crop1280:"+JSON.stringify(c.map(x=>x.rawValue))+" crop-native:"+JSON.stringify(c2.map(x=>x.rawValue))+" full-native:"+JSON.stringify(c3.map(x=>x.rawValue))+" | ean crop:"+JSON.stringify(a.map(x=>x.rawValue))+" "+Math.round(t1-t0)+"ms | full:"+JSON.stringify(b.map(x=>x.rawValue))+" "+Math.round(t2-t1)+"ms";
 }catch(e){out.textContent="HATA "+e}
 </script></body></html>
